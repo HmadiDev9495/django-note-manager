@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="fa">
+<head>
+    <meta charset="UTF-8">
+    <title>یادداشت‌های شخصی</title>
+    <style>
+        body { font-family: Tahoma; max-width: 800px; margin: auto; padding: 20px; }
+        .form-box { border: 1px solid #ccc; padding: 15px; margin: 20px 0; border-radius: 10px; }
+        input, textarea { width: 100%; margin: 5px 0 10px; padding: 8px; }
+        button { padding: 6px 12px; margin: 5px; cursor: pointer; }
+        .note { border: 1px solid #ddd; margin: 10px 0; padding: 10px; border-radius: 8px; }
+        .error { color: red; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<h1>📝 سامانه یادداشت‌های شخصی</h1>
+<p>یادداشت‌های خود را امن نگه دارید. هر کاربر فقط به یادداشت‌های خود دسترسی دارد.</p>
+
+<div id="authSection">
+    <div class="form-box">
+        <h3>ورود به حساب</h3>
+        <input type="text" id="loginUsername" placeholder="نام کاربری">
+        <input type="password" id="loginPassword" placeholder="رمز عبور">
+        <button onclick="login()">ورود</button>
+    </div>
+
+    <div class="form-box">
+        <h3>ثبت‌نام جدید</h3>
+        <input type="text" id="regUsername" placeholder="نام کاربری">
+        <input type="password" id="regPassword" placeholder="رمز عبور">
+        <input type="password" id="regPassword2" placeholder="تکرار رمز">
+        <button onclick="register()">ثبت‌نام</button>
+    </div>
+</div>
+
+<div id="notesSection" class="hidden">
+    <h2>یادداشت‌های من</h2>
+    <button onclick="showAddForm()">➕ یادداشت جدید</button>
+    <button onclick="logout()" style="background:#ccc;">خروج</button>
+    <div id="notesList"></div>
+</div>
+
+<div id="noteForm" class="hidden form-box">
+    <h3 id="formTitle">یادداشت جدید</h3>
+    <input type="hidden" id="noteId">
+    <input type="text" id="noteTitle" placeholder="عنوان">
+    <textarea id="noteContent" rows="3" placeholder="متن یادداشت"></textarea>
+    <button onclick="saveNote()">ذخیره</button>
+    <button onclick="hideNoteForm()">انصراف</button>
+</div>
+
+<script>
+    const API_BASE = 'http://127.0.0.1:8000/api';
+    let accessToken = localStorage.getItem('accessToken');
+
+    async function fetchAPI(endpoint, method, body = null) {
+        const url = API_BASE + endpoint;
+        const headers = { 'Content-Type': 'application/json' };
+        if (accessToken) {
+            headers['Authorization'] = `Bearer ${accessToken}`;
+        }
+        const options = { method: method, headers: headers };
+        if (body) {
+            options.body = JSON.stringify(body);
+        }
+        const response = await fetch(url, options);
+        if (response.status === 401) {
+            logout();
+            throw new Error('Unauthorized');
+        }
+        return response;
+    }
+
+    async function login() {
+        const username = document.getElementById('loginUsername').value.trim();
+        const password = document.getElementById('loginPassword').value;
+        if (!username || !password) {
+            alert('نام کاربری و رمز را وارد کنید');
+            return;
+        }
+        try {
+            const res = await fetch(API_BASE + '/users/login/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            if (res.ok) {
+                const data = await res.json();
+                accessToken = data.access;
+                localStorage.setItem('accessToken', accessToken);
+                document.getElementById('authSection').style.display = 'none';
+                document.getElementById('notesSection').classList.remove('hidden');
+                loadNotes();
+            } else {
+                const err = await res.json();
+                alert('ورود ناموفق: ' + (err.detail || 'مشخصات نادرست است'));
+            }
+        } catch (err) {
+            alert('خطا در ارتباط با سرور');
+        }
+    }
+
+    async function register() {
+        const username = document.getElementById('regUsername').value.trim();
+        const password = document.getElementById('regPassword').value;
+        const password2 = document.getElementById('regPassword2').value;
+        if (!username || !password || !password2) {
+            alert('همه فیلدها را پر کنید');
+            return;
+        }
+        if (password !== password2) {
+            alert('رمزها مطابقت ندارند');
+            return;
+        }
+        try {
+            const res = await fetch(API_BASE + '/users/register/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password, password2 })
+            });
+            if (res.ok) {
+                alert('ثبت‌نام موفق شد. اکنون وارد شوید.');
+                document.getElementById('regUsername').value = '';
+                document.getElementById('regPassword').value = '';
+                document.getElementById('regPassword2').value = '';
+            } else {
+                const err = await res.json();
+                alert('خطا در ثبت‌نام: ' + JSON.stringify(err));
+            }
+        } catch (err) {
+            alert('خطا در ارتباط با سرور');
+        }
+    }
+
+    function logout() {
+        localStorage.removeItem('accessToken');
+        accessToken = null;
+        document.getElementById('authSection').style.display = 'block';
+        document.getElementById('notesSection').classList.add('hidden');
+        document.getElementById('noteForm').classList.add('hidden');
+    }
+
+    async function loadNotes() {
+        try {
+            const res = await fetchAPI('/notes/', 'GET');
+            if (res.ok) {
+                const data = await res.json();
+                const notes = data.results || [];
+                const container = document.getElementById('notesList');
+                if (notes.length === 0) {
+                    container.innerHTML = '<p>هیچ یادداشتی ندارید. دکمه "یادداشت جدید" را بزنید.</p>';
+                    return;
+                }
+                container.innerHTML = '';
+                notes.forEach(note => {
+                    const div = document.createElement('div');
+                    div.className = 'note';
+                    div.innerHTML = `
+                        <strong>${escapeHtml(note.title)}</strong><br>
+                        ${escapeHtml(note.content)}<br>
+                        <small>نویسنده: ${escapeHtml(note.author)} | تاریخ: ${new Date(note.created_at).toLocaleDateString('fa-IR')}</small><br>
+                        <button onclick="editNote(${note.id}, '${escapeHtml(note.title)}', '${escapeHtml(note.content)}')">✏️ ویرایش</button>
+                        <button onclick="deleteNote(${note.id})">🗑️ حذف</button>
+                    `;
+                    container.appendChild(div);
+                });
+            } else {
+                alert('خطا در دریافت یادداشت‌ها');
+            }
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    async function deleteNote(id) {
+        if (confirm('آیا از حذف این یادداشت مطمئن هستید؟')) {
+            try {
+                const res = await fetchAPI(`/notes/${id}/`, 'DELETE');
+                if (res.ok) {
+                    loadNotes();
+                } else {
+                    alert('حذف انجام نشد');
+                }
+            } catch (err) {
+                alert('خطا در حذف');
+            }
+        }
+    }
+
+    function showAddForm() {
+        document.getElementById('noteId').value = '';
+        document.getElementById('noteTitle').value = '';
+        document.getElementById('noteContent').value = '';
+        document.getElementById('formTitle').innerText = 'یادداشت جدید';
+        document.getElementById('noteForm').classList.remove('hidden');
+    }
+
+    function editNote(id, title, content) {
+        document.getElementById('noteId').value = id;
+        document.getElementById('noteTitle').value = title;
+        document.getElementById('noteContent').value = content;
+        document.getElementById('formTitle').innerText = 'ویرایش یادداشت';
+        document.getElementById('noteForm').classList.remove('hidden');
+    }
+
+    async function saveNote() {
+        const id = document.getElementById('noteId').value;
+        const title = document.getElementById('noteTitle').value.trim();
+        const content = document.getElementById('noteContent').value.trim();
+        if (!title || !content) {
+            alert('عنوان و متن یادداشت را وارد کنید');
+            return;
+        }
+        try {
+            let res;
+            if (id) {
+                res = await fetchAPI(`/notes/${id}/`, 'PUT', { title, content });
+            } else {
+                res = await fetchAPI('/notes/', 'POST', { title, content });
+            }
+            if (res.ok) {
+                hideNoteForm();
+                loadNotes();
+            } else {
+                alert('ذخیره با خطا مواجه شد');
+            }
+        } catch (err) {
+            alert('خطا در ارتباط با سرور');
+        }
+    }
+
+    function hideNoteForm() {
+        document.getElementById('noteForm').classList.add('hidden');
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return str.replace(/[&<>]/g, function(m) {
+            if (m === '&') return '&amp;';
+            if (m === '<') return '&lt;';
+            if (m === '>') return '&gt;';
+            return m;
+        });
+    }
+
+    if (accessToken) {
+        document.getElementById('authSection').style.display = 'none';
+        document.getElementById('notesSection').classList.remove('hidden');
+        loadNotes();
+    } else {
+        document.getElementById('authSection').style.display = 'block';
+        document.getElementById('notesSection').classList.add('hidden');
+        document.getElementById('noteForm').classList.add('hidden');
+    }
+</script>
+
+</body>
+</html>
